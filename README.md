@@ -1,0 +1,39 @@
+# Browsem
+
+Browsem is an experimental desktop browser built in Rust with GPUI Kit 0.11 and the Ladybird engine.
+
+- Hover the top edge or **Timeline** for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
+- Hover the left edge to open the tab popover, then scroll to preview other tabs. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
+- Each rail centers the selected title, with favicons that soften and fade toward the ends. The timeline preview appears below it, and the tab preview appears to the right.
+- On macOS 26 and later, the chrome uses AppKit Liquid Glass and requests Force Touch alignment feedback when the scroller crosses a detent. Earlier macOS versions, Linux, and Windows use textured Gaussian blur.
+
+## Run locally
+
+Install Rust and a recent [Ladybird build](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md) with WebDriver and WebDriver BiDi. Keep WebDriver next to Ladybird and its helpers from the same build.
+
+On macOS 15 or later, install the Xcode Command Line Tools and run:
+
+```sh
+./script/build_and_run.sh
+```
+
+The script builds an ad-hoc-signed app at `dist/Browsem.app`. Browsem discovers WebDriver in the installed Ladybird app bundle by default. Set `BROWSEM_WEBDRIVER` to use a different build. Press **⌘Q** to close an existing instance before relaunching a rebuilt bundle.
+
+On Linux or Windows, install the [GPUI Kit platform prerequisites](https://gpui-kit.com/docs/installation/), put Ladybird's WebDriver on your path or set `BROWSEM_WEBDRIVER`, and run `cargo run --locked`. Ladybird's native Windows build is experimental. WSL2 can run the Linux build with a graphical desktop session.
+
+Browsem uses a headless Ladybird session on an ephemeral loopback port. It copies viewport frames into GPUI and forwards basic clicks, scrolling, and keyboard input. The viewport currently refreshes through WebDriver screenshots, which limits frame rate and browser features such as text selection and drag interactions. The timeline records committed top-level navigations. A preview is available once a visit has rendered in the active tab. Browsing history and previews live in the platform's application data folder. Set `BROWSEM_DATA_DIR` to use a separate location.
+
+## Model-based tab grouping
+
+Copy `.env.example` to `.env` and set `BROWSEM_SYSTEM1_MODEL` to a low-latency model. Use `BROWSEM_SYSTEM1_API_URL` for the full OpenAI-compatible Chat Completions endpoint and set `BROWSEM_SYSTEM1_API_KEY` if the provider requires one. Process environment variables take precedence over the file. A packaged app can load the file from its application data directory or from `BROWSEM_CONFIG_FILE`.
+
+With at least two sites open, click **Group tabs** in the address bar. Browsem sends the titles, hostnames, and local numerical IDs of the open sites to the configured endpoint. It keeps the selected tab active, places related tabs together on the left rail, and shows the group name in each tab preview. A stale or invalid response leaves the tabs as they are.
+
+## Checks
+
+```sh
+cargo test --locked
+cargo test --locked reports_ordered_visits_and_frames_across_tabs -- --ignored
+```
+
+The second test needs a working Ladybird WebDriver on the machine.
