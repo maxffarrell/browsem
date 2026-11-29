@@ -16,7 +16,7 @@ mod imp {
     pub struct Glass;
 
     impl Glass {
-        pub fn sync(&mut self, _: &Window, _: [Plate; 3]) -> bool {
+        pub fn sync(&mut self, _: &Window, _: Plate) -> bool {
             false
         }
     }
@@ -42,12 +42,12 @@ mod imp {
 
     #[derive(Default)]
     pub struct Glass {
-        plates: Vec<Retained<AnyObject>>,
-        layout: Option<([Plate; 3], f64)>,
+        plate: Option<Retained<AnyObject>>,
+        layout: Option<(Plate, f64)>,
     }
 
     impl Glass {
-        pub fn sync(&mut self, window: &Window, shape: [Plate; 3]) -> bool {
+        pub fn sync(&mut self, window: &Window, shape: Plate) -> bool {
             let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") else {
                 return false;
             };
@@ -70,7 +70,8 @@ mod imp {
                     return true;
                 }
                 let flipped: Bool = msg_send![parent, isFlipped];
-                for (index, plate) in shape.iter().enumerate() {
+                {
+                    let plate = shape;
                     let y = if flipped.as_bool() {
                         f64::from(plate.y)
                     } else {
@@ -80,7 +81,7 @@ mod imp {
                         NSPoint::new(f64::from(plate.x), y),
                         NSSize::new(f64::from(plate.width), f64::from(plate.height)),
                     );
-                    if let Some(glass) = self.plates.get(index) {
+                    if let Some(glass) = self.plate.as_ref() {
                         let _: () = msg_send![glass, setFrame: frame];
                     } else {
                         let glass: Allocated<AnyObject> = msg_send![glass_class, alloc];
@@ -93,7 +94,7 @@ mod imp {
                         let tint: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: 0.13f64, green: 0.15f64, blue: 0.16f64, alpha: 0.72f64];
                         let _: () = msg_send![&glass, setTintColor: tint];
                         let _: () = msg_send![parent, addSubview: &*glass, positioned: -1isize, relativeTo: view];
-                        self.plates.push(glass);
+                        self.plate = Some(glass);
                     }
                 }
                 self.layout = Some((shape, height));
@@ -104,7 +105,7 @@ mod imp {
 
     impl Drop for Glass {
         fn drop(&mut self) {
-            for glass in &self.plates {
+            if let Some(glass) = &self.plate {
                 unsafe {
                     let _: () = msg_send![glass, removeFromSuperview];
                 }

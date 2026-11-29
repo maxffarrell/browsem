@@ -2,9 +2,9 @@
 
 Browsem is an experimental desktop browser built in Rust with GPUI Kit 0.11 and the Ladybird engine.
 
-- Hover the top edge or **Timeline** for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
-- Hover the left edge to open the tab popover, then scroll to preview other tabs. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
-- Each rail centers the selected title, with favicons that soften and fade toward the ends. The timeline preview appears below it, and the tab preview appears to the right.
+- Hover the top edge or the clock icon for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
+- Scroll the slim left tab strip to show the site title and preview beside it. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
+- Favicons soften and fade toward the ends of each rail. The timeline shows the selected title in the header, with the preview below. The tab popover shows the selected title and preview together. Use Command or Ctrl with **[**, **]**, or **R** to go back, go forward, or reload.
 - On macOS 26 and later, the chrome uses AppKit Liquid Glass and requests Force Touch alignment feedback when the scroller crosses a detent. Earlier macOS versions, Linux, and Windows use textured Gaussian blur.
 
 ## Run locally
@@ -27,7 +27,7 @@ Browsem uses a headless Ladybird session on an ephemeral loopback port. It copie
 
 Copy `.env.example` to `.env` and set `BROWSEM_SYSTEM1_MODEL` to a low-latency model. Use `BROWSEM_SYSTEM1_API_URL` for the full OpenAI-compatible Chat Completions endpoint and set `BROWSEM_SYSTEM1_API_KEY` if the provider requires one. Process environment variables take precedence over the file. A packaged app can load the file from its application data directory or from `BROWSEM_CONFIG_FILE`.
 
-With at least two sites open, click **Group tabs** in the address bar. Browsem sends the titles, hostnames, and local numerical IDs of the open sites to the configured endpoint. It keeps the selected tab active, places related tabs together on the left rail, and shows the group name in each tab preview. A stale or invalid response leaves the tabs as they are.
+With at least two sites open, scroll the left tab strip and click **Group tabs** in the popover. Browsem sends the titles, hostnames, and local numerical IDs of the open sites to the configured endpoint. It keeps the selected tab active, places related tabs together on the left rail, and shows the group name in each tab preview. A stale or invalid response leaves the tabs as they are.
 
 ## Checks
 
