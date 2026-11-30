@@ -16,7 +16,7 @@ mod imp {
     pub struct Glass;
 
     impl Glass {
-        pub fn sync(&mut self, _: &Window, _: Plate) -> bool {
+        pub fn sync(&mut self, _: &Window, _: f32, _: Option<Plate>) -> bool {
             false
         }
     }
@@ -34,70 +34,75 @@ mod imp {
     use gpui_kit::Window;
     use objc2::{
         class, msg_send,
-        rc::{Allocated, Retained},
-        runtime::{AnyClass, AnyObject, Bool},
+        rc::Retained,
+        runtime::{AnyObject, Bool},
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::NSRect;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    unsafe extern "C" {
+        fn browsem_glass_create() -> *mut AnyObject;
+        fn browsem_glass_update(
+            view: *const AnyObject,
+            thickness: f64,
+            x: f64,
+            y: f64,
+            width: f64,
+            height: f64,
+        );
+    }
 
     #[derive(Default)]
     pub struct Glass {
-        plate: Option<Retained<AnyObject>>,
-        layout: Option<(Plate, f64)>,
+        host: Option<Retained<AnyObject>>,
+        layout: Option<(f32, Option<Plate>, NSRect)>,
     }
 
     impl Glass {
-        pub fn sync(&mut self, window: &Window, shape: Plate) -> bool {
-            let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") else {
-                return false;
-            };
+        pub fn sync(&mut self, window: &Window, thickness: f32, panel: Option<Plate>) -> bool {
             let Ok(handle) = HasWindowHandle::window_handle(window) else {
                 return false;
             };
             let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
                 return false;
             };
-            // GPUI calls render on AppKit's main thread. The handle is its live NSView.
+            // GPUI renders on the main thread. The hosting view only draws material;
+            // GPUI retains the interactive layer and browser focus.
             unsafe {
                 let view = handle.ns_view.as_ptr().cast::<AnyObject>();
                 let parent: *mut AnyObject = msg_send![view, superview];
                 if parent.is_null() {
                     return false;
                 }
-                let bounds: NSRect = msg_send![parent, bounds];
-                let height = bounds.size.height;
-                if self.layout == Some((shape, height)) {
+                let frame: NSRect = msg_send![view, frame];
+                if self.layout == Some((thickness, panel, frame)) {
                     return true;
                 }
-                let flipped: Bool = msg_send![parent, isFlipped];
-                {
-                    let plate = shape;
-                    let y = if flipped.as_bool() {
-                        f64::from(plate.y)
-                    } else {
-                        height - f64::from(plate.y + plate.height)
+                if self.host.is_none() {
+                    let Some(host) = Retained::from_raw(browsem_glass_create()) else {
+                        return false;
                     };
-                    let frame = NSRect::new(
-                        NSPoint::new(f64::from(plate.x), y),
-                        NSSize::new(f64::from(plate.width), f64::from(plate.height)),
-                    );
-                    if let Some(glass) = self.plate.as_ref() {
-                        let _: () = msg_send![glass, setFrame: frame];
-                    } else {
-                        let glass: Allocated<AnyObject> = msg_send![glass_class, alloc];
-                        let glass: Retained<AnyObject> = msg_send![glass, initWithFrame: frame];
-                        let content: Allocated<AnyObject> = msg_send![class!(NSView), alloc];
-                        let content: Retained<AnyObject> = msg_send![content, initWithFrame: NSRect::new(NSPoint::ZERO, frame.size)];
-                        let _: () = msg_send![&content, setAutoresizingMask: 18usize];
-                        let _: () = msg_send![&glass, setContentView: &*content];
-                        let _: () = msg_send![&glass, setCornerRadius: f64::from(plate.radius)];
-                        let tint: *mut AnyObject = msg_send![class!(NSColor), colorWithSRGBRed: 0.13f64, green: 0.15f64, blue: 0.16f64, alpha: 0.72f64];
-                        let _: () = msg_send![&glass, setTintColor: tint];
-                        let _: () = msg_send![parent, addSubview: &*glass, positioned: -1isize, relativeTo: view];
-                        self.plate = Some(glass);
-                    }
+                    let _: () = msg_send![parent, addSubview: &*host, positioned: -1isize, relativeTo: view];
+                    self.host = Some(host);
                 }
-                self.layout = Some((shape, height));
+                let host = self.host.as_ref().unwrap();
+                let _: () = msg_send![host, setFrame: frame];
+                let panel = panel.unwrap_or(Plate {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 0.0,
+                    radius: 0.0,
+                });
+                browsem_glass_update(
+                    Retained::as_ptr(host),
+                    thickness.into(),
+                    panel.x.into(),
+                    panel.y.into(),
+                    panel.width.into(),
+                    panel.height.into(),
+                );
+                self.layout = Some((thickness, (panel.width > 0.0).then_some(panel), frame));
             }
             true
         }
@@ -105,9 +110,9 @@ mod imp {
 
     impl Drop for Glass {
         fn drop(&mut self) {
-            if let Some(glass) = &self.plate {
+            if let Some(host) = &self.host {
                 unsafe {
-                    let _: () = msg_send![glass, removeFromSuperview];
+                    let _: () = msg_send![host, removeFromSuperview];
                 }
             }
         }

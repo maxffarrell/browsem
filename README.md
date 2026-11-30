@@ -2,16 +2,17 @@
 
 Browsem is an experimental desktop browser built in Rust with GPUI Kit 0.11 and the Ladybird engine.
 
+- Click the site name or press **⌘L** on macOS or **Ctrl+L** elsewhere to open the search and URL panel.
 - Hover the top edge or the clock icon for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
 - Scroll the slim left tab strip to show the site title and preview beside it. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
 - Favicons soften and fade toward the ends of each rail. The timeline shows the selected title in the header, with the preview below. The tab popover shows the selected title and preview together. Use Command or Ctrl with **[**, **]**, or **R** to go back, go forward, or reload.
-- On macOS 26 and later, the chrome uses AppKit Liquid Glass and requests Force Touch alignment feedback when the scroller crosses a detent. Earlier macOS versions, Linux, and Windows use textured Gaussian blur.
+- The top and left edges have the same thickness and form one continuous surface. On macOS 26 and later, SwiftUI Liquid Glass draws the surface and the attached search and preview panels. macOS 15 uses SwiftUI material, and Linux and Windows use the textured fallback. On supported Mac trackpads, the scrollers request Force Touch alignment feedback at each detent.
 
 ## Run locally
 
 Install Rust and a recent [Ladybird build](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md) with WebDriver and WebDriver BiDi. Keep WebDriver next to Ladybird and its helpers from the same build.
 
-On macOS 15 or later, install the Xcode Command Line Tools and run:
+On macOS 15 or later, install the Xcode Command Line Tools with the macOS 26 SDK or later and run:
 
 ```sh
 ./script/build_and_run.sh

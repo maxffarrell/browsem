@@ -33,8 +33,7 @@ use url::Url;
 
 const INK: u32 = 0xf1f3f4;
 const MUTED: u32 = 0xaab1b5;
-const PAGE_X: f32 = 24.0;
-const PAGE_Y: f32 = 36.0;
+const CHROME: f32 = 36.0;
 const SURFACE: u32 = 0x202426;
 
 struct Tab {
@@ -73,6 +72,7 @@ struct Browser {
     frost: Arc<RenderImage>,
     focus: FocusHandle,
     address: Entity<InputState>,
+    search_open: bool,
     model: Option<Model>,
     groups: HashMap<TabId, String>,
     grouping: bool,
@@ -108,6 +108,10 @@ impl Browser {
                 }
                 InputEvent::Focus => {
                     browser.close_dial();
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    browser.search_open = false;
                     cx.notify();
                 }
                 _ => {}
@@ -146,6 +150,7 @@ impl Browser {
             frost: material::frosted(None),
             focus,
             address,
+            search_open: false,
             model,
             groups: HashMap::new(),
             grouping: false,
@@ -265,12 +270,20 @@ impl Browser {
 
     fn edit(&mut self, select: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dial();
+        self.search_open = true;
         self.address.update(cx, |input, cx| {
             input.focus(window, cx);
             if select {
                 input.select_all(window, cx);
             }
         });
+        cx.notify();
+    }
+
+    fn dismiss_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.set_address(display_address(&self.tabs[self.active].url), window, cx);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -295,6 +308,7 @@ impl Browser {
 
     fn navigate(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         self.set_address(url.clone(), window, cx);
+        self.search_open = false;
         self.focus.focus(window, cx);
         self.error = None;
         self.send(Request::Navigate(url));
@@ -413,7 +427,8 @@ impl Browser {
     }
 
     fn hover_rail(&mut self, rail: Rail, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dial.as_ref().is_some_and(|dial| dial.rail == rail)
+        if self.search_open
+            || self.dial.as_ref().is_some_and(|dial| dial.rail == rail)
             || self.dwell.is_some_and(|(pending, _)| pending == rail)
         {
             return;
@@ -616,11 +631,9 @@ impl Browser {
                 _ => return,
             }
         }
-        if in_address {
+        if self.search_open || in_address {
             if key.key == "escape" {
-                let address = display_address(&self.tabs[self.active].url);
-                self.set_address(address, window, cx);
-                self.focus.focus(window, cx);
+                self.dismiss_search(window, cx);
             }
             return;
         }
@@ -754,33 +767,38 @@ struct Layout {
 
 impl Layout {
     fn new(width: f32, height: f32) -> Self {
-        let top = plate(0.0, 0.0, width, PAGE_Y, 0.0);
-        let side = plate(0.0, PAGE_Y, PAGE_X, height - PAGE_Y - 30.0, 0.0);
+        let top = plate(0.0, 0.0, width, CHROME, 0.0);
+        let side = plate(0.0, CHROME, CHROME, height - CHROME - 30.0, 0.0);
         let tab_rail = plate(
             0.0,
             side.y + (side.height - 264.0) / 2.0,
-            PAGE_X,
+            CHROME,
             264.0,
             0.0,
         );
         let leading = if cfg!(target_os = "macos") { 78.0 } else { 0.0 };
-        let timeline = plate(leading, 0.0, width - 2.0 * leading, PAGE_Y, 0.0);
-        let history = plate(width - 38.0, 0.0, 32.0, PAGE_Y, 0.0);
+        let timeline = plate(leading, 0.0, width - 2.0 * leading, CHROME, 0.0);
+        let history = plate(width - 38.0, 0.0, 32.0, CHROME, 0.0);
         Self {
             top,
             timeline,
             history,
             side,
             tab_rail,
-            page_width: width - PAGE_X,
-            page_height: height - PAGE_Y,
+            page_width: width - CHROME,
+            page_height: height - CHROME,
         }
+    }
+
+    fn search(&self) -> Plate {
+        let width = (self.top.width - 96.0).min(432.0);
+        plate((self.top.width - width) / 2.0, CHROME, width, 52.0, 12.0)
     }
 
     fn preview(&self, rail: Rail) -> Plate {
         match rail {
-            Rail::Timeline => plate((self.top.width - 286.0) / 2.0, PAGE_Y, 286.0, 182.0, 12.0),
-            Rail::Tabs => plate(PAGE_X, self.tab_rail.y, 242.0, 264.0, 12.0),
+            Rail::Timeline => plate((self.top.width - 286.0) / 2.0, CHROME, 286.0, 182.0, 12.0),
+            Rail::Tabs => plate(CHROME, self.tab_rail.y, 242.0, 264.0, 12.0),
         }
     }
 
@@ -929,6 +947,7 @@ impl Browser {
         rail: Rail,
         index: usize,
         layout: &Layout,
+        glass: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         if self.len(rail) == 0 {
@@ -1009,7 +1028,7 @@ impl Browser {
             content.child(thumbnail).child(subtitle)
         };
         let panel = place(x, y, w, h)
-            .bg(rgb(SURFACE))
+            .when(!glass, |panel| panel.bg(rgb(SURFACE)))
             .rounded_tr(px(radius))
             .rounded_br(px(radius))
             .p(px(11.0))
@@ -1026,20 +1045,38 @@ impl Browser {
         )
     }
 
-    fn page(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let active = &self.tabs[self.active];
-        let page = place(PAGE_X, PAGE_Y, width, height)
+    fn page(
+        &mut self,
+        layout: Layout,
+        cutout: Option<Plate>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (width, height) = (layout.page_width, layout.page_height);
+        let frame = self.tabs[self.active].frame.clone();
+        let page = place(CHROME, CHROME, width, height)
             .id("web-content")
-            .overflow_hidden();
-        let Some(frame) = active.frame.clone() else {
-            return page
-                .bg(rgb(0x171a1d))
-                .child(self.start_page(cx))
-                .into_any_element();
-        };
+            .overflow_hidden()
+            .children(
+                page_regions(width, height, cutout)
+                    .into_iter()
+                    .map(|region| {
+                        let pane = place(region.x, region.y, region.width, region.height)
+                            .overflow_hidden();
+                        if let Some(frame) = frame.as_ref() {
+                            pane.bg(rgb(0xf8fafb)).child(
+                                place(-region.x, -region.y, width, height).child(
+                                    img(frame.clone()).size_full().object_fit(ObjectFit::Fill),
+                                ),
+                            )
+                        } else {
+                            pane.bg(rgb(0x171a1d))
+                        }
+                    }),
+            );
+        if frame.is_none() {
+            return page.child(self.start_page(cx)).into_any_element();
+        }
         let page = page
-            .bg(rgb(0xf8fafb))
-            .child(img(frame).size_full().object_fit(ObjectFit::Fill))
             .on_click(cx.listener(move |browser, event: &ClickEvent, window, cx| {
                 if browser.dial.is_some() {
                     browser.leave_rail(cx);
@@ -1111,7 +1148,7 @@ impl Browser {
                         .rounded(px(6.0))
                         .bg(rgb(0x242b2e))
                         .hover(|style| style.bg(rgb(0x30393c)))
-                        .child(label("Open address field", 11.0, INK))
+                        .child(label("Search or open", 11.0, INK))
                         .child(label(key, 10.0, MUTED))
                         .on_click(
                             cx.listener(|browser, _, window, cx| browser.edit(true, window, cx)),
@@ -1121,10 +1158,31 @@ impl Browser {
     }
 }
 
+// The browser paints around the native glass rather than placing its opaque
+// webpage layer over it. Every pane samples the same full-size page texture.
+fn page_regions(width: f32, height: f32, cutout: Option<Plate>) -> Vec<Plate> {
+    let Some(panel) = cutout else {
+        return vec![plate(0.0, 0.0, width, height, 0.0)];
+    };
+    let left = (panel.x - CHROME).clamp(0.0, width);
+    let right = (panel.x + panel.width - CHROME).clamp(left, width);
+    let top = (panel.y - CHROME).clamp(0.0, height);
+    let bottom = (panel.y + panel.height - CHROME).clamp(top, height);
+    [
+        plate(0.0, 0.0, width, top, 0.0),
+        plate(0.0, bottom, width, height - bottom, 0.0),
+        plate(0.0, top, left, bottom - top, 0.0),
+        plate(right, top, width - right, bottom - top, 0.0),
+    ]
+    .into_iter()
+    .filter(|pane| pane.width > 0.0 && pane.height > 0.0)
+    .collect()
+}
+
 fn web_point(point: Point<gpui::Pixels>, width: f32, height: f32, size: (u32, u32)) -> (i32, i32) {
-    let x = ((point.x.to_f64() as f32 - PAGE_X) / width * size.0 as f32)
+    let x = ((point.x.to_f64() as f32 - CHROME) / width * size.0 as f32)
         .clamp(0.0, size.0.saturating_sub(1) as f32);
-    let y = ((point.y.to_f64() as f32 - PAGE_Y) / height * size.1 as f32)
+    let y = ((point.y.to_f64() as f32 - CHROME) / height * size.1 as f32)
         .clamp(0.0, size.1.saturating_sub(1) as f32);
     (x as i32, y as i32)
 }
@@ -1144,7 +1202,49 @@ impl Render for Browser {
             self.page_size = page_size;
             self.send(Request::Resize(page_size.0, page_size.1));
         }
-        let glass = self.glass.sync(window, layout.top);
+        let rails = [Rail::Timeline, Rail::Tabs].map(|rail| {
+            let active = self.dial.as_ref().is_some_and(|dial| dial.rail == rail);
+            let duration = if !self.pointer_dial {
+                0
+            } else if active {
+                150
+            } else {
+                125
+            };
+            let progress =
+                Presence::new(
+                    match rail {
+                        Rail::Timeline => "timeline-reveal",
+                        Rail::Tabs => "tabs-reveal",
+                    },
+                    active,
+                )
+                .transition(Transition::new(Duration::from_millis(duration)).easing(
+                    Easing::cubic_bezier(0.23, 1.0, 0.32, 1.0).expect("valid ease-out curve"),
+                ))
+                .sample(window, cx)
+                .progress;
+            if !active
+                && progress == 0.0
+                && self
+                    .exiting_dial
+                    .as_ref()
+                    .is_some_and(|dial| dial.rail == rail)
+            {
+                self.exiting_dial = None;
+            }
+            (rail, active, progress)
+        });
+        let search = layout.search();
+        let panel = if self.search_open {
+            Some(search)
+        } else {
+            rails
+                .iter()
+                .find(|(rail, _, progress)| *progress > 0.0 && self.len(*rail) > 0)
+                .map(|(rail, _, _)| layout.preview(*rail))
+        };
+        let glass = self.glass.sync(window, CHROME, panel);
         let root = div()
             .id("browsem")
             .track_focus(&self.focus)
@@ -1152,11 +1252,26 @@ impl Render for Browser {
             .relative()
             .overflow_hidden()
             .bg(if glass {
-                rgba(0x202426b8)
+                rgba(0x00000000)
             } else {
                 rgba(0x202426ff)
             })
             .on_key_down(cx.listener(Browser::key))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |browser, event: &gpui::MouseDownEvent, window, cx| {
+                    if browser.search_open
+                        && !within(
+                            event.position.x.to_f64() as f32,
+                            event.position.y.to_f64() as f32,
+                            search,
+                            0.0,
+                        )
+                    {
+                        browser.dismiss_search(window, cx);
+                    }
+                }),
+            )
             .on_mouse_exit(cx.listener(|browser, _, _, cx| browser.leave_rail(cx)))
             .on_mouse_move(
                 cx.listener(move |browser, event: &gpui::MouseMoveEvent, window, cx| {
@@ -1193,88 +1308,94 @@ impl Render for Browser {
                 }),
             );
 
-        let page = self.page(layout.page_width, layout.page_height, cx);
-        let width = (width - 180.0).min(500.0);
-        let strip = place(0.0, PAGE_Y, PAGE_X, layout.page_height).bg(rgb(SURFACE));
+        let page = self.page(layout, panel.filter(|_| glass), cx);
         let mut root = root
             .children((!glass).then(|| {
-                place(0.0, 0.0, layout.top.width, PAGE_Y).child(
+                place(0.0, 0.0, layout.top.width, CHROME).child(
                     img(self.frost.clone())
                         .size_full()
                         .object_fit(ObjectFit::Cover),
                 )
             }))
             .child(page)
-            .child(strip)
-            .child(place(0.0, height - 26.0, PAGE_X, 24.0).child(chrome_button(
+            .child(place(6.0, height - 30.0, 24.0, 24.0).child(chrome_button(
                 "New tab",
                 IconName::Plus,
                 cx.listener(|browser, _, window, cx| browser.open_tab(window, cx)),
             )));
+        if self.search_open {
+            root = root.child(
+                place(search.x, search.y, search.width, search.height)
+                    .when(!glass, |panel| {
+                        panel.bg(rgb(SURFACE)).rounded_b(px(search.radius))
+                    })
+                    .id("search-panel")
+                    .block_mouse_except_scroll()
+                    .flex()
+                    .items_center()
+                    .px(px(15.0))
+                    .gap(px(8.0))
+                    .child(glyph(IconName::Search, MUTED))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.address)
+                                .appearance(false)
+                                .focus_bordered(false)
+                                .small()
+                                .aria_label("Search or enter a URL"),
+                        ),
+                    ),
+            );
+        }
         let group_status = self.group_status.clone();
-        for rail in [Rail::Timeline, Rail::Tabs] {
-            let active = self.dial.as_ref().filter(|dial| dial.rail == rail);
-            let visible =
-                active.or_else(|| self.exiting_dial.as_ref().filter(|dial| dial.rail == rail));
-            let duration = if !self.pointer_dial {
-                0
-            } else if active.is_some() {
-                150
-            } else {
-                125
-            };
-            let progress =
-                Presence::new(
-                    match rail {
-                        Rail::Timeline => "timeline-reveal",
-                        Rail::Tabs => "tabs-reveal",
-                    },
-                    active.is_some(),
-                )
-                .transition(Transition::new(Duration::from_millis(duration)).easing(
-                    Easing::cubic_bezier(0.23, 1.0, 0.32, 1.0).expect("valid ease-out curve"),
-                ))
-                .sample(window, cx)
-                .progress;
-            let active = active.is_some();
-            if !active && progress == 0.0 && visible.is_some() {
-                self.exiting_dial = None;
-            }
+        for (rail, active, progress) in rails {
             let visible = self
                 .dial
                 .as_ref()
                 .or(self.exiting_dial.as_ref())
                 .filter(|dial| dial.rail == rail);
-            if rail == Rail::Timeline && progress < 1.0 {
+            if rail == Rail::Timeline && progress < 1.0 && !self.search_open {
+                let url = &self.tabs[self.active].url;
+                let caption = if url == "about:blank" {
+                    "Search or open".into()
+                } else {
+                    site_label(url)
+                };
                 root = root
                     .child(
-                        place((layout.top.width - width) / 2.0, 6.0, width, 24.0)
+                        place((layout.top.width - 252.0) / 2.0, 5.0, 252.0, 26.0)
                             .opacity(1.0 - progress)
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.0))
-                            .px(px(2.0))
-                            .bg(rgba(0x05080958))
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.address)
-                                        .appearance(false)
-                                        .focus_bordered(false)
-                                        .disabled(active)
-                                        .small()
-                                        .aria_label("Address and search"),
-                                ),
+                                center()
+                                    .id("open-search")
+                                    .role(gpui::Role::Button)
+                                    .aria_label("Search or open a website")
+                                    .size_full()
+                                    .gap(px(6.0))
+                                    .rounded(px(7.0))
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(rgba(0xffffff12)))
+                                    .child(glyph(IconName::Search, MUTED))
+                                    .child(
+                                        label(caption, 12.0, INK)
+                                            .max_w(px(200.0))
+                                            .whitespace_nowrap()
+                                            .text_ellipsis(),
+                                    )
+                                    .on_click(cx.listener(|browser, _, window, cx| {
+                                        browser.edit(true, window, cx)
+                                    })),
                             ),
                     )
                     .child(
-                        place(layout.history.x, 0.0, layout.history.width, PAGE_Y)
+                        place(layout.history.x, 0.0, layout.history.width, CHROME)
                             .opacity(1.0 - progress)
                             .child(center().size_full().child(glyph(IconName::Clock, MUTED))),
                     );
             }
             if rail == Rail::Tabs && progress < 1.0 {
                 root = root.child(
-                    place(0.0, layout.tab_rail.y + 120.0, PAGE_X, 24.0)
+                    place(0.0, layout.tab_rail.y + 120.0, CHROME, 24.0)
                         .opacity(1.0 - progress)
                         .child(
                             center()
@@ -1297,9 +1418,12 @@ impl Render for Browser {
             let mut layer = place(0.0, 0.0, layout.top.width, height)
                 .opacity(progress)
                 .child(self.rail_contents(rail, position, index, area, cx))
-                .children(self.preview(rail, index, &layout, cx).map(|preview| {
-                    preview.when(active, |preview| preview.block_mouse_except_scroll())
-                }));
+                .children(
+                    self.preview(rail, index, &layout, glass, cx)
+                        .map(|preview| {
+                            preview.when(active, |preview| preview.block_mouse_except_scroll())
+                        }),
+                );
             if rail == Rail::Tabs && active && (self.model.is_some() || group_status.is_some()) {
                 let panel = layout.preview(rail);
                 layer = layer.child(
@@ -1345,8 +1469,8 @@ impl Render for Browser {
                 .filter(|_| self.tabs[self.active].frame.is_some())
                 .map(|error| {
                     place(
-                        PAGE_X + 8.0,
-                        PAGE_Y + 8.0,
+                        CHROME + 8.0,
+                        CHROME + 8.0,
                         (layout.page_width - 16.0).min(560.0),
                         30.0,
                     )
@@ -1435,11 +1559,36 @@ mod layout_tests {
     fn tab_strip_scroll_area_reaches_outside_the_popover() {
         let layout = Layout::new(1000.0, 700.0);
         let preview = layout.preview(Rail::Tabs);
-        assert!(layout.contains_rail(Rail::Tabs, PAGE_X / 2.0, PAGE_Y + 8.0));
-        assert!(layout.contains_rail(Rail::Tabs, PAGE_X / 2.0, preview.y + preview.height / 2.0));
+        assert!(layout.contains_rail(Rail::Tabs, CHROME / 2.0, CHROME + 8.0));
+        assert!(layout.contains_rail(Rail::Tabs, CHROME / 2.0, preview.y + preview.height / 2.0));
         assert!(layout.contains_rail(Rail::Tabs, preview.x + 12.0, preview.y + 12.0));
-        assert!(!layout.contains_rail(Rail::Tabs, PAGE_X + 30.0, PAGE_Y + 8.0));
-        assert!(!layout.contains_rail(Rail::Tabs, PAGE_X / 2.0, 685.0));
+        assert!(!layout.contains_rail(Rail::Tabs, CHROME + 30.0, CHROME + 8.0));
+        assert!(!layout.contains_rail(Rail::Tabs, CHROME / 2.0, 685.0));
         assert_eq!(preview.x, layout.side.width);
+    }
+    #[test]
+    fn shared_glass_surfaces_use_equal_edges_and_leave_page_coordinates_intact() {
+        let layout = Layout::new(1000.0, 700.0);
+        assert_eq!(layout.top.height, layout.side.width);
+        for panel in [
+            layout.search(),
+            layout.preview(Rail::Tabs),
+            layout.preview(Rail::Timeline),
+        ] {
+            let regions = page_regions(layout.page_width, layout.page_height, Some(panel));
+            let remaining: f32 = regions.iter().map(|pane| pane.width * pane.height).sum();
+            assert_eq!(
+                remaining + panel.width * panel.height,
+                layout.page_width * layout.page_height
+            );
+            for pane in regions {
+                assert!(!within(
+                    panel.x + panel.width / 2.0 - CHROME,
+                    panel.y + panel.height / 2.0 - CHROME,
+                    pane,
+                    0.0
+                ));
+            }
+        }
     }
 }
