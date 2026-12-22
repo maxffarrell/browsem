@@ -42,8 +42,8 @@ private struct ChromeOutline: Shape {
             let corner = points[index % points.count]
             let next = points[(index + 1) % points.count]
             // Match the rectangular cutout in the webpage at the inside edges.
-            let outer = corner.x == 0 || corner.y == 0
-                || corner.x == bounds.maxX || corner.y == bounds.maxY
+            let outer = (corner.x == 0 || corner.x == bounds.maxX)
+                && (corner.y == 0 || corner.y == bounds.maxY)
             let radius = outer ? min(12, hypot(corner.x - previous.x, corner.y - previous.y) / 2,
                                      hypot(next.x - corner.x, next.y - corner.y) / 2) : 0
             if radius > 0 {
@@ -63,14 +63,19 @@ private struct Chrome: View {
 
     var body: some View {
         let outline = ChromeOutline(thickness: thickness, panel: panel)
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 0) {
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .glassEffect(.regular.tint(.black.opacity(0.24)), in: outline)
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.09, green: 0.12, blue: 0.19),
+                                    Color(red: 0.05, green: 0.06, blue: 0.10)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if #available(macOS 26.0, *) {
+                GlassEffectContainer(spacing: 0) {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .glassEffect(.regular.tint(.black.opacity(0.40)), in: outline)
+                }
+            } else {
+                outline.fill(.regularMaterial)
             }
-        } else {
-            outline.fill(.regularMaterial)
         }
     }
 }

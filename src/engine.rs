@@ -90,9 +90,12 @@ fn driver_path() -> PathBuf {
         return path.into();
     }
     if cfg!(target_os = "macos") {
-        let installed = PathBuf::from("/Applications/Ladybird.app/Contents/MacOS/WebDriver");
-        if installed.is_file() {
-            return installed;
+        let bundle = PathBuf::from("/Applications/Ladybird.app/Contents/MacOS");
+        for name in ["ladybird-driver", "WebDriver"] {
+            let installed = bundle.join(name);
+            if installed.is_file() {
+                return installed;
+            }
         }
     }
     PathBuf::from(if cfg!(windows) {

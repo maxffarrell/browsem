@@ -2,11 +2,11 @@
 
 Browsem is an experimental desktop browser built in Rust with GPUI Kit 0.11 and the Ladybird engine.
 
-- Click the site name or press **⌘L** on macOS or **Ctrl+L** elsewhere to open the search and URL panel.
-- Hover the top edge or the clock icon for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
-- Scroll the slim left tab strip to show the site title and preview beside it. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
+- Click the site name or press **⌘L** on macOS or **Ctrl+L** elsewhere to edit the address or search directly in the header.
+- Hover the top strip outside the site name, or the very top edge above it, for half a second, then scroll through a single chronological timeline of visits from every tab. The timeline keeps repeated visits and persists across restarts. Click a visit to open it in the current tab.
+- Scroll the visible stack of favicons in the slim left strip to show the site title and preview beside it. The active webpage stays in place until you click a tab. The **+** button in the lower left opens a new tab.
 - Favicons soften and fade toward the ends of each rail. The timeline shows the selected title in the header, with the preview below. The tab popover shows the selected title and preview together. Use Command or Ctrl with **[**, **]**, or **R** to go back, go forward, or reload.
-- The top and left edges have the same thickness and form one continuous surface. On macOS 26 and later, SwiftUI Liquid Glass draws the surface and the attached search and preview panels. macOS 15 uses SwiftUI material, and Linux and Windows use the textured fallback. On supported Mac trackpads, the scrollers request Force Touch alignment feedback at each detent.
+- The top and left edges have the same thickness and form one continuous surface. On macOS 26 and later, SwiftUI Liquid Glass draws the surface and the attached previews. macOS 15 uses SwiftUI material, and Linux and Windows use the textured fallback. On supported Mac trackpads, the scrollers request Force Touch alignment feedback at each detent.
 
 ## Run locally
 
@@ -18,7 +18,7 @@ On macOS 15 or later, install the Xcode Command Line Tools with the macOS 26 SDK
 ./script/build_and_run.sh
 ```
 
-The script builds an ad-hoc-signed app at `dist/Browsem.app`. Browsem discovers WebDriver in the installed Ladybird app bundle by default. Set `BROWSEM_WEBDRIVER` to use a different build. Press **⌘Q** to close an existing instance before relaunching a rebuilt bundle.
+The script builds an ad-hoc-signed app at `dist/Browsem.app`. Browsem discovers WebDriver in the installed Ladybird app bundle under either `ladybird-driver` or `WebDriver`. Set `BROWSEM_WEBDRIVER` to use a different build. Press **⌘Q** to close an existing instance before relaunching a rebuilt bundle.
 
 On Linux or Windows, install the [GPUI Kit platform prerequisites](https://gpui-kit.com/docs/installation/), put Ladybird's WebDriver on your path or set `BROWSEM_WEBDRIVER`, and run `cargo run --locked`. Ladybird's native Windows build is experimental. WSL2 can run the Linux build with a graphical desktop session.
 

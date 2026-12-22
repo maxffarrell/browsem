@@ -29,30 +29,6 @@ pub fn icon(image: &RgbaImage) -> Icon {
     })
 }
 
-pub fn default_icon(seed: &str) -> Icon {
-    let hash = seed.bytes().fold(0u32, |hash, byte| {
-        hash.wrapping_mul(31).wrapping_add(u32::from(byte))
-    });
-    let palette = [
-        [138, 204, 215],
-        [186, 172, 242],
-        [236, 160, 132],
-        [173, 220, 171],
-        [234, 201, 136],
-    ];
-    let color = palette[(hash as usize) % palette.len()];
-    let pixels = RgbaImage::from_fn(40, 40, |x, y| {
-        let x = x as f32 - 19.5;
-        let y = y as f32 - 19.5;
-        let edge = (16.0 - x.hypot(y)).clamp(0.0, 1.0);
-        let mark = ((x.abs() - 4.0).abs() < 1.0 && y.abs() < 8.0)
-            || ((y.abs() - 4.0).abs() < 1.0 && x.abs() < 8.0);
-        let [r, g, b] = if mark { [37, 47, 63] } else { color };
-        Rgba([r, g, b, (edge * 255.0) as u8])
-    });
-    icon(&pixels)
-}
-
 pub fn frosted(image: Option<&RgbaImage>) -> Arc<RenderImage> {
     let source = image
         .map(|image| imageops::resize(image, 192, 120, imageops::FilterType::Triangle))

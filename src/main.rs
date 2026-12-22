@@ -1,3 +1,4 @@
+mod dusk;
 mod engine;
 mod grouping;
 mod material;
@@ -32,9 +33,9 @@ use store::{Store, Visit};
 use url::Url;
 
 const INK: u32 = 0xf1f3f4;
-const MUTED: u32 = 0xaab1b5;
+const MUTED: u32 = 0xbec6d9;
 const CHROME: f32 = 36.0;
-const SURFACE: u32 = 0x202426;
+const SURFACE: u32 = 0x181e2c;
 
 struct Tab {
     id: TabId,
@@ -67,8 +68,9 @@ struct Browser {
     store: Store,
     visits: Vec<Visit>,
     previews: HashMap<u64, Option<Arc<RenderImage>>>,
-    icons: HashMap<String, Icon>,
+    icons: HashMap<String, Option<Icon>>,
     glass: platform::Glass,
+    landscape: Arc<RenderImage>,
     frost: Arc<RenderImage>,
     focus: FocusHandle,
     address: Entity<InputState>,
@@ -147,6 +149,7 @@ impl Browser {
             previews: HashMap::new(),
             icons: HashMap::new(),
             glass: platform::Glass::default(),
+            landscape: dusk::landscape(),
             frost: material::frosted(None),
             focus,
             address,
@@ -183,7 +186,7 @@ impl Browser {
                 Event::Icon { url, image } => {
                     let key = site_key(&url);
                     self.store.save_icon(&key, &image);
-                    self.icons.insert(key, material::icon(&image));
+                    self.icons.insert(key, Some(material::icon(&image)));
                 }
                 Event::Page {
                     id,
@@ -792,14 +795,35 @@ impl Layout {
 
     fn search(&self) -> Plate {
         let width = (self.top.width - 96.0).min(432.0);
-        plate((self.top.width - width) / 2.0, CHROME, width, 52.0, 12.0)
+        plate(
+            (self.top.width - width) / 2.0,
+            4.0,
+            width,
+            CHROME - 8.0,
+            9.0,
+        )
     }
 
     fn preview(&self, rail: Rail) -> Plate {
         match rail {
-            Rail::Timeline => plate((self.top.width - 286.0) / 2.0, CHROME, 286.0, 182.0, 12.0),
-            Rail::Tabs => plate(CHROME, self.tab_rail.y, 242.0, 264.0, 12.0),
+            Rail::Timeline => plate((self.top.width - 310.0) / 2.0, CHROME, 310.0, 210.0, 12.0),
+            Rail::Tabs => plate(CHROME, self.tab_rail.y + 16.0, 300.0, 232.0, 14.0),
         }
+    }
+
+    fn reveal(&self, rail: Rail, progress: f32) -> Plate {
+        let mut panel = self.preview(rail);
+        match rail {
+            Rail::Tabs => panel.width *= progress,
+            Rail::Timeline => panel.height *= progress,
+        }
+        panel
+    }
+
+    fn timeline_trigger(&self, x: f32, y: f32) -> bool {
+        within(x, y, self.history, 2.0)
+            || (within(x, y, self.timeline, 0.0)
+                && (y <= 5.0 || (x - self.top.width / 2.0).abs() > 126.0))
     }
 
     fn contains_rail(&self, rail: Rail, x: f32, y: f32) -> bool {
@@ -818,15 +842,34 @@ fn glyph(name: IconName, color: u32) -> KitIcon {
 }
 
 impl Browser {
-    fn icon(&mut self, url: &str, blur: usize) -> Arc<RenderImage> {
+    fn icon(&mut self, url: &str, blur: usize) -> Div {
+        let tile = center().size_full();
+        if url == "about:blank" {
+            return tile.child(glyph(IconName::Search, INK));
+        }
         let key = site_key(url);
-        self.icons.entry(key.clone()).or_insert_with(|| {
-            self.store
-                .icon(&key)
-                .map(|pixels| material::icon(&pixels))
-                .unwrap_or_else(|| material::default_icon(&key))
-        })[blur.min(3)]
-        .clone()
+        let icon = self
+            .icons
+            .entry(key.clone())
+            .or_insert_with(|| self.store.icon(&key).map(|pixels| material::icon(&pixels)));
+        if let Some(icon) = icon {
+            return tile.child(img(icon[blur.min(3)].clone()).size_full());
+        }
+        let initial = site_label(url)
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_ascii_uppercase();
+        tile.child(
+            center()
+                .size(px(17.))
+                .rounded(px(5.))
+                .bg(rgb(0xc6d4ef))
+                .child(
+                    label(initial.to_string(), 11., SURFACE)
+                        .font_weight(gpui::FontWeight::SEMIBOLD),
+                ),
+        )
     }
 
     fn rail_item(&self, rail: Rail, index: usize) -> (&str, &str) {
@@ -862,9 +905,9 @@ impl Browser {
         let radius = if horizontal {
             ((center_x - 115.0) / 40.0).floor().max(1.0) as usize
         } else {
-            (center_y / 48.0).floor() as usize
+            (center_y / 34.0).floor() as usize
         };
-        let icon_size = if horizontal { 26.0 } else { 22.0 };
+        let icon_size = 26.0;
         let start = selected.saturating_sub(radius + 1);
         let end = (selected + radius + 2).min(len);
         for index in start..end {
@@ -873,20 +916,25 @@ impl Browser {
             }
             let offset = index as f32 - position;
             let distance = offset.abs();
-            let blur = ((distance + 0.15) / 1.35).floor() as usize;
-            let alpha = (1.04 - distance * 0.15).clamp(0.18, 0.93);
+            let blur = (distance * 0.85).floor() as usize;
+            let fade = if horizontal {
+                ((distance - 0.5) * 2.0).clamp(0., 1.)
+            } else {
+                (3.5 - distance).clamp(0., 1.)
+            };
+            let alpha = (1.04 - distance * 0.15).clamp(0.18, 1.) * fade;
             let (_, url) = self.rail_item(rail, index);
             let url = url.to_owned();
             let icon = self.icon(&url, blur);
             let (x, y) = if horizontal {
                 (
-                    center_x + offset.signum() * 76.0 + offset * 32.0 - 13.0,
+                    center_x + offset.signum() * 118.0 + offset * 34.0 - 13.0,
                     center_y - 13.0,
                 )
             } else {
                 (
                     center_x - icon_size / 2.0,
-                    center_y + offset * 31.0 - icon_size / 2.0,
+                    center_y + offset * 34.0 - icon_size / 2.0,
                 )
             };
             if x < 0.0 || x + icon_size > p.width || y < 2.0 || y + icon_size > p.height - 2.0 {
@@ -896,10 +944,13 @@ impl Browser {
                 place(x, y, icon_size, icon_size)
                     .id(("rail-item", index))
                     .when(!horizontal && selected == index, |item| {
-                        item.rounded(px(6.0)).bg(rgba(0xffffff14))
+                        item.rounded(px(8.0))
+                            .bg(rgba(0xffffff24))
+                            .border_1()
+                            .border_color(rgba(0xffffff21))
                     })
                     .cursor_pointer()
-                    .child(img(icon).size_full().opacity(alpha))
+                    .child(icon.opacity(alpha))
                     .on_click(cx.listener(move |browser, _, window, cx| {
                         if browser.select(rail, index, window, cx) {
                             cx.stop_propagation();
@@ -924,8 +975,8 @@ impl Browser {
                 .gap(px(5.0))
                 .px(px(5.0))
                 .rounded(px(7.0))
-                .bg(rgba(0x65787c33))
-                .child(img(current_icon).size(px(23.0)).flex_shrink_0())
+                .justify_center()
+                .child(current_icon.size(px(23.0)).flex_shrink_0())
                 .child(
                     label(title, 12.0, INK)
                         .min_w_0()
@@ -964,6 +1015,7 @@ impl Browser {
                     .or_insert_with(|| self.store.preview(id).map(material::texture))
                     .clone()
             }
+            Rail::Tabs if url == "about:blank" => Some(self.landscape.clone()),
             Rail::Tabs => self.tabs[index].preview.clone(),
         };
         let Plate {
@@ -982,13 +1034,18 @@ impl Browser {
         }
         .unwrap_or_else(|| site_label(&url));
         let mut thumbnail = div()
-            .h(px(if rail == Rail::Tabs { 125.0 } else { 138.0 }))
+            .h(px(if rail == Rail::Tabs { 152.0 } else { 166.0 }))
             .w_full()
             .overflow_hidden()
-            .rounded(px(7.0))
+            .rounded(px(10.0))
             .bg(rgb(0x171a1c));
         if let Some(image) = image {
-            thumbnail = thumbnail.child(img(image).size_full().object_fit(ObjectFit::Cover));
+            thumbnail = thumbnail.child(
+                img(image)
+                    .size_full()
+                    .rounded(px(10.))
+                    .object_fit(ObjectFit::Cover),
+            );
         } else {
             thumbnail = thumbnail
                 .flex()
@@ -1016,22 +1073,37 @@ impl Browser {
                     cx.stop_propagation();
                 }
             }));
-        let title = label(title, 13.0, INK).whitespace_nowrap().text_ellipsis();
-        let subtitle = label(subtitle, 11.0, MUTED)
+        let title = label(title, 14.0, INK)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .text_ellipsis();
+        let subtitle = label(
+            if url == "about:blank" {
+                "Browsem".into()
+            } else {
+                subtitle
+            },
+            12.0,
+            MUTED,
+        )
+        .whitespace_nowrap()
+        .text_ellipsis();
         let content = if rail == Rail::Tabs {
             content
-                .child(div().child(title).child(subtitle))
+                .child(div().px(px(3.)).child(title).child(subtitle))
                 .child(thumbnail)
         } else {
-            content.child(thumbnail).child(subtitle)
+            content.items_center().child(thumbnail).child(subtitle)
         };
         let panel = place(x, y, w, h)
             .when(!glass, |panel| panel.bg(rgb(SURFACE)))
             .rounded_tr(px(radius))
             .rounded_br(px(radius))
-            .p(px(11.0))
+            .p(px(12.0))
+            .when(
+                rail == Rail::Tabs && (self.model.is_some() || self.group_status.is_some()),
+                |el| el.pb(px(32.)),
+            )
             .flex()
             .flex_col()
             .justify_center();
@@ -1053,6 +1125,7 @@ impl Browser {
     ) -> AnyElement {
         let (width, height) = (layout.page_width, layout.page_height);
         let frame = self.tabs[self.active].frame.clone();
+        let backdrop = frame.clone().unwrap_or_else(|| self.landscape.clone());
         let page = place(CHROME, CHROME, width, height)
             .id("web-content")
             .overflow_hidden()
@@ -1062,15 +1135,18 @@ impl Browser {
                     .map(|region| {
                         let pane = place(region.x, region.y, region.width, region.height)
                             .overflow_hidden();
-                        if let Some(frame) = frame.as_ref() {
-                            pane.bg(rgb(0xf8fafb)).child(
-                                place(-region.x, -region.y, width, height).child(
-                                    img(frame.clone()).size_full().object_fit(ObjectFit::Fill),
-                                ),
-                            )
-                        } else {
-                            pane.bg(rgb(0x171a1d))
-                        }
+                        pane.child(
+                            place(-region.x, -region.y, width, height).child(
+                                img(backdrop.clone())
+                                    .size_full()
+                                    .rounded_tl(px(12.))
+                                    .object_fit(if frame.is_some() {
+                                        ObjectFit::Fill
+                                    } else {
+                                        ObjectFit::Cover
+                                    }),
+                            ),
+                        )
                     }),
             );
         if frame.is_none() {
@@ -1120,41 +1196,58 @@ impl Browser {
         } else if !blank {
             format!("Loading {}…", site_label(&tab.url))
         } else {
-            "Enter a site or search to begin.".into()
+            String::new()
         };
-        let key = if cfg!(target_os = "macos") {
-            "⌘L"
+        let hint = if cfg!(target_os = "macos") {
+            "⌘ L"
         } else {
-            "Ctrl+L"
+            "Ctrl L"
         };
-        center()
+        div()
             .size_full()
+            .flex()
             .flex_col()
-            .gap(px(10.0))
-            .child(
-                label(if blank { "Browsem" } else { &tab.title }, 32.0, INK)
-                    .font_weight(gpui::FontWeight::MEDIUM),
-            )
-            .child(label(status, 13.0, MUTED).max_w(px(430.0)).text_center())
-            .when(blank && self.ready, |view| {
+            .items_center()
+            .justify_end()
+            .pb(px(42.))
+            .when(!status.is_empty(), |view| {
                 view.child(
-                    center()
-                        .id("start-browsing")
-                        .cursor_pointer()
-                        .mt(px(9.0))
-                        .gap(px(13.0))
-                        .px(px(11.0))
-                        .h(px(29.0))
-                        .rounded(px(6.0))
-                        .bg(rgb(0x242b2e))
-                        .hover(|style| style.bg(rgb(0x30393c)))
-                        .child(label("Search or open", 11.0, INK))
-                        .child(label(key, 10.0, MUTED))
-                        .on_click(
-                            cx.listener(|browser, _, window, cx| browser.edit(true, window, cx)),
-                        ),
+                    label(status, 13., INK)
+                        .max_w(px(480.))
+                        .text_center()
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .bg(rgba(0x101627bb)),
                 )
             })
+            .when(
+                blank && self.ready && !self.search_open && self.error.is_none(),
+                |view| {
+                    view.child(
+                        center()
+                            .id("start-browsing")
+                            .cursor_pointer()
+                            .gap(px(9.))
+                            .px(px(12.))
+                            .h(px(34.))
+                            .rounded(px(12.))
+                            .hover(|style| style.bg(rgba(0xffffff12)))
+                            .child(label("Search or open a site", 13., INK))
+                            .child(
+                                label(hint, 11., INK)
+                                    .px(px(5.))
+                                    .rounded(px(5.))
+                                    .bg(rgba(0xffffff18)),
+                            )
+                            .on_click(
+                                cx.listener(|browser, _, window, cx| {
+                                    browser.edit(true, window, cx)
+                                }),
+                            ),
+                    )
+                },
+            )
     }
 }
 
@@ -1204,7 +1297,7 @@ impl Render for Browser {
         }
         let rails = [Rail::Timeline, Rail::Tabs].map(|rail| {
             let active = self.dial.as_ref().is_some_and(|dial| dial.rail == rail);
-            let duration = if !self.pointer_dial {
+            let duration = if !self.pointer_dial || self.reduced_motion {
                 0
             } else if active {
                 150
@@ -1236,14 +1329,10 @@ impl Render for Browser {
             (rail, active, progress)
         });
         let search = layout.search();
-        let panel = if self.search_open {
-            Some(search)
-        } else {
-            rails
-                .iter()
-                .find(|(rail, _, progress)| *progress > 0.0 && self.len(*rail) > 0)
-                .map(|(rail, _, _)| layout.preview(*rail))
-        };
+        let panel = rails
+            .iter()
+            .find(|(rail, _, progress)| *progress > 0.0 && self.len(*rail) > 0 && !self.search_open)
+            .map(|(rail, _, progress)| layout.reveal(*rail, *progress));
         let glass = self.glass.sync(window, CHROME, panel);
         let root = div()
             .id("browsem")
@@ -1254,7 +1343,7 @@ impl Render for Browser {
             .bg(if glass {
                 rgba(0x00000000)
             } else {
-                rgba(0x202426ff)
+                rgba(0x181e2cff)
             })
             .on_key_down(cx.listener(Browser::key))
             .on_mouse_down(
@@ -1284,7 +1373,7 @@ impl Render for Browser {
                     {
                         return;
                     }
-                    if within(x, y, layout.history, 2.0) || (y <= 5.0 && x > layout.timeline.x) {
+                    if !browser.visits.is_empty() && layout.timeline_trigger(x, y) {
                         browser.hover_rail(Rail::Timeline, window, cx);
                     } else if within(x, y, layout.side, 0.0) {
                         browser.hover_rail(Rail::Tabs, window, cx);
@@ -1300,6 +1389,11 @@ impl Render for Browser {
                     if within(x, y, layout.side, 0.0) {
                         browser.hover_rail(Rail::Tabs, window, cx);
                     }
+                    // A trackpad can start sending wheel events before mouse movement.
+                    // Arm the same dwell timer without skipping the half-second delay.
+                    if !browser.visits.is_empty() && layout.timeline_trigger(x, y) {
+                        browser.hover_rail(Rail::Timeline, window, cx);
+                    }
                     if let Some(rail) = browser.dial.as_ref().map(|dial| dial.rail)
                         && layout.contains_rail(rail, x, y)
                     {
@@ -1311,7 +1405,7 @@ impl Render for Browser {
         let page = self.page(layout, panel.filter(|_| glass), cx);
         let mut root = root
             .children((!glass).then(|| {
-                place(0.0, 0.0, layout.top.width, CHROME).child(
+                place(0.0, 0.0, layout.top.width, height).child(
                     img(self.frost.clone())
                         .size_full()
                         .object_fit(ObjectFit::Cover),
@@ -1326,9 +1420,8 @@ impl Render for Browser {
         if self.search_open {
             root = root.child(
                 place(search.x, search.y, search.width, search.height)
-                    .when(!glass, |panel| {
-                        panel.bg(rgb(SURFACE)).rounded_b(px(search.radius))
-                    })
+                    .rounded(px(search.radius))
+                    .bg(rgba(0xffffff14))
                     .id("search-panel")
                     .block_mouse_except_scroll()
                     .flex()
@@ -1357,7 +1450,7 @@ impl Render for Browser {
             if rail == Rail::Timeline && progress < 1.0 && !self.search_open {
                 let url = &self.tabs[self.active].url;
                 let caption = if url == "about:blank" {
-                    "Search or open".into()
+                    "New Tab".into()
                 } else {
                     site_label(url)
                 };
@@ -1393,16 +1486,15 @@ impl Render for Browser {
                             .child(center().size_full().child(glyph(IconName::Clock, MUTED))),
                     );
             }
-            if rail == Rail::Tabs && progress < 1.0 {
-                root = root.child(
-                    place(0.0, layout.tab_rail.y + 120.0, CHROME, 24.0)
-                        .opacity(1.0 - progress)
-                        .child(
-                            center()
-                                .size_full()
-                                .child(glyph(IconName::PanelLeft, MUTED)),
-                        ),
-                );
+            if rail == Rail::Tabs && visible.is_none() {
+                root = root.child(self.rail_contents(
+                    rail,
+                    self.active as f32,
+                    self.active,
+                    layout.tab_rail,
+                    cx,
+                ));
+                continue;
             }
             let Some((position, index)) = visible
                 .filter(|_| progress > 0.0)
@@ -1415,16 +1507,31 @@ impl Render for Browser {
             } else {
                 layout.timeline
             };
-            let mut layer = place(0.0, 0.0, layout.top.width, height)
-                .opacity(progress)
-                .child(self.rail_contents(rail, position, index, area, cx))
-                .children(
-                    self.preview(rail, index, &layout, glass, cx)
-                        .map(|preview| {
-                            preview.when(active, |preview| preview.block_mouse_except_scroll())
-                        }),
+            let mut layer = place(0.0, 0.0, layout.top.width, height).child(
+                self.rail_contents(rail, position, index, area, cx)
+                    .opacity(if rail == Rail::Tabs { 1. } else { progress }),
+            );
+            if let Some(panel) = panel
+                && let Some(preview) = self.preview(rail, index, &layout, glass, cx)
+            {
+                let full = layout.preview(rail);
+                layer = layer.child(
+                    place(panel.x, panel.y, panel.width, panel.height)
+                        .overflow_hidden()
+                        .opacity(progress)
+                        .when(active, |el| el.block_mouse_except_scroll())
+                        .child(
+                            preview
+                                .left(px(panel.width - full.width))
+                                .top(px(panel.height - full.height)),
+                        ),
                 );
-            if rail == Rail::Tabs && active && (self.model.is_some() || group_status.is_some()) {
+            }
+            if rail == Rail::Tabs
+                && active
+                && progress == 1.
+                && (self.model.is_some() || group_status.is_some())
+            {
                 let panel = layout.preview(rail);
                 layer = layer.child(
                     place(
@@ -1556,6 +1663,30 @@ mod layout_tests {
     use super::*;
 
     #[test]
+    fn timeline_leaves_inline_search_accessible() {
+        let layout = Layout::new(1000., 700.);
+        assert!(layout.timeline_trigger(210., 18.));
+        assert!(layout.timeline_trigger(500., 2.));
+        assert!(!layout.timeline_trigger(500., 18.));
+        assert!(layout.search().y + layout.search().height <= CHROME);
+    }
+
+    #[test]
+    fn previews_grow_from_their_rail_without_moving_the_page() {
+        let layout = Layout::new(1000., 700.);
+        for rail in [Rail::Timeline, Rail::Tabs] {
+            let full = layout.preview(rail);
+            let halfway = layout.reveal(rail, 0.5);
+            assert_eq!((full.x, full.y), (halfway.x, halfway.y));
+            assert_eq!(
+                halfway.width * halfway.height,
+                full.width * full.height / 2.
+            );
+            assert_eq!(full, layout.reveal(rail, 1.));
+        }
+    }
+
+    #[test]
     fn tab_strip_scroll_area_reaches_outside_the_popover() {
         let layout = Layout::new(1000.0, 700.0);
         let preview = layout.preview(Rail::Tabs);
@@ -1570,11 +1701,7 @@ mod layout_tests {
     fn shared_glass_surfaces_use_equal_edges_and_leave_page_coordinates_intact() {
         let layout = Layout::new(1000.0, 700.0);
         assert_eq!(layout.top.height, layout.side.width);
-        for panel in [
-            layout.search(),
-            layout.preview(Rail::Tabs),
-            layout.preview(Rail::Timeline),
-        ] {
+        for panel in [layout.preview(Rail::Tabs), layout.preview(Rail::Timeline)] {
             let regions = page_regions(layout.page_width, layout.page_height, Some(panel));
             let remaining: f32 = regions.iter().map(|pane| pane.width * pane.height).sum();
             assert_eq!(
